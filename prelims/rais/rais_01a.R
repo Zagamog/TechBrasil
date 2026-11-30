@@ -4,17 +4,18 @@
 # PROPAG / Juros por Educação — Preparação de Dados
 # Extração de Microdados RAIS (Vínculos) por Ano
 #
-# USO NAS ABAS: D2 (APLs), D3 (Informalidade), E1 (Oferta-Demanda)
-#               Via rais_02a.R e rais_apo_*.R
+# USO NAS ABAS: D2 (APLs), D3 (Informalidade), E1 (Oferta-Demanda),
+#               Belém ECD (perfil de trabalhadoras-mães)
+#               Via rais_02a.R, rais_02b.R, e rais_apo_*.R
 #
 # OBJETIVO:
 #   Ler os arquivos regionais de microdados RAIS (formato .txt),
-#   selecionar 7 colunas essenciais para o pipeline,
+#   selecionar 9 colunas essenciais para o pipeline,
 #   combinar todas as regiões, juntar com códigos geográficos IBGE,
 #   e salvar um arquivo .rda por ano.
 #
 #   O script processa um ano por vez para gerenciamento de memória
-#   (~57 milhões de vínculos por ano, ~10-15 GB em .txt).
+#   (~57-92 milhões de vínculos por ano, ~10-25 GB em .txt).
 #
 # ═══════════════════════════════════════════════════════════════════════
 # ORIGEM DOS DADOS BRUTOS
@@ -32,35 +33,38 @@
 #     2. Navegar até /pdet/microdados/RAIS/{ANO}/
 #     3. Baixar os arquivos RAIS_VINC_PUB_*.7z para:
 #        rawdata/rais/mintraemp_download/raw_7z_files/{ANO}/
-#     4. Extrair os .7z usando 7-Zip (via Windows Explorer):
-#        Botão direito → 7-Zip → Extrair para:
-#        rawdata/rais/mintraemp_download/txt_extracted/{ANO}/
 #
-#   NOTA: 7za.exe standalone pode ser bloqueado por políticas
-#   de segurança corporativas (Device Guard). Usar 7-Zip instalado
-#   via instalador oficial do Windows.
+#   PROCEDIMENTO DE EXTRAÇÃO (manual, em Windows corporativo WB):
 #
-#   NOTA: Arquivos de 2023 podem ser extraídos com extensão .COMT
-#   em vez de .txt. Renomear para .txt antes de executar o script,
-#   ou o script aceita ambas as extensões automaticamente.
+#     ESTRATÉGIAS QUE FALHARAM em máquinas WB (Banco Mundial):
+#       - 7za.exe standalone: bloqueado por Device Guard / AppLocker
+#       - 7-Zip via Explorer (botão direito → 7-Zip → Extrair):
+#         bloqueado em algumas configurações WB mesmo com 7-Zip
+#         instalado via instalador oficial
+#
+#     ESTRATÉGIA QUE FUNCIONOU (testada 2025/2026 em laptop WB Lenovo):
+#       1. Instalar WinRAR (via WB IT se necessário)
+#       2. No Explorer: botão direito no .7z → menu WinRAR →
+#          "Extract Here" ou "Extract to {pasta}\"
+#       3. Destino: rawdata/rais/mintraemp_download/txt_extracted/{ANO}/
+#
+#     IMPORTANTE — EXTENSÃO .COMT:
+#       Arquivos extraídos via WinRAR saem com extensão .COMT em vez
+#       de .txt (provavelmente devido a metadados internos do .7z).
+#       O script aceita .COMT nativamente (ver list.files pattern
+#       abaixo), mas para consistência recomenda-se renomear para .txt:
+#         - No Explorer: selecionar todos, F2 (rename), aceitar
+#         - Ou via PowerShell:
+#             Get-ChildItem *.COMT |
+#               Rename-Item -NewName {$_.Name -replace '\.COMT$','.txt'}
 #
 # ═══════════════════════════════════════════════════════════════════════
 # TAMANHO DOS ARQUIVOS (não viáveis para S3)
 # ═══════════════════════════════════════════════════════════════════════
 #
-#   2024 (.txt extraídos, released Dec 2025 — dados definitivos):
-#     RAIS_VINC_PUB_CENTRO_OESTE  ~2.1 GB
-#     RAIS_VINC_PUB_MG_ES_RJ      ~4.5 GB
-#     RAIS_VINC_PUB_NI             ~4 KB  (não identificado — negligível)
-#     RAIS_VINC_PUB_NORDESTE       ~3.9 GB
-#     RAIS_VINC_PUB_NORTE          ~1.3 GB
-#     RAIS_VINC_PUB_SP             ~6.1 GB
-#     RAIS_VINC_PUB_SUL            ~3.9 GB
-#     Total: ~22 GB, ~57 milhões de vínculos
-#
-#   2023 (.txt extraídos, released Jul 2025 — dados definitivos):
-#     Mesma estrutura de arquivos regionais, tamanhos similares.
-#     Total: ~55 milhões de vínculos
+#   2025: ~24 GB, ~91,7 milhões vínculos, 27 UFs, 5.571 municípios
+#   2024: ~57,8 milhões vínculos ativos
+#   2023: ~55,3 milhões vínculos ativos
 #
 # ═══════════════════════════════════════════════════════════════════════
 # FORMATO DOS ARQUIVOS
@@ -68,97 +72,52 @@
 #
 #   Encoding: Latin-1
 #
-#   2023 (sep = ";"): 59 colunas, nomes curtos, ex:
-#     "CBO Ocupação 2002", "Vínculo Ativo 31/12", "Município"
+#   2023 (sep = ";"): 59 colunas, nomes curtos
+#   2024 (sep = ","): 61 colunas, nomes com sufixo " - Código"
+#   2025 (sep = ","): 62 colunas, adiciona "Categoria Trabalhador - Código"
 #
-#   2024 (sep = ","): 61 colunas, nomes com sufixo " - Código", ex:
-#     "CBO 2002 Ocupação - Código", "Ind Vínculo Ativo 31/12 - Código"
+#   Posições típicas das colunas selecionadas (formato 2024+):
 #
-#   Listagem de colunas 2024 (referência — posições podem variar):
-#
-#   [ 1] Bairros SP - Código
-#   [ 2] Bairros Fortaleza - Código
-#   [ 3] Bairros RJ - Código
-#   [ 4] Causa Afastamento 1 - Código
-#   [ 5] Causa Afastamento 2 - Código
-#   [ 6] Causa Afastamento 3 - Código
-#   [ 7] Motivo Desligamento - Código
 #   [ 8] CBO 2002 Ocupação - Código          *** SELECIONADA → CodCBO
-#   [ 9] CNAE 2.0 Classe - Código
-#   [10] CNAE 95 Classe - Código
-#   [11] Distritos SP - Código
 #   [12] Ind Vínculo Ativo 31/12 - Código    *** SELECIONADA → vinculos
-#   [13] Faixa Etária - Código
-#   [14] Faixa Rem Média (SM) - Código
-#   [15] Faixa Hora Contrat - Código
-#   [16] Faixa Rem Dez (SM) - Código
-#   [17] Faixa Tempo Emprego - Código
 #   [18] Escolaridade Após 2005 - Código     *** SELECIONADA → escolaridade
-#   [19] Qtd Hora Contr
 #   [20] Idade                                *** SELECIONADA → idade
-#   [21] Ind CEI Vinculado - Código
-#   [22] Ind Estabelecimento Participante SIMPLES - Código
-#   [23] Mês Admissão - Código
-#   [24] Mês Desligamento - Código
-#   [25] Município Trab - Código             (município de trabalho — NÃO usada)
 #   [26] Município - Código                   *** SELECIONADA → CO_MUN6
-#   [27] Nacionalidade - Código
-#   [28] Natureza Jurídica - Código
-#   [29] Ind Portador Defic - Código
-#   [30] Qtd Dias Afastamento
-#   [31] Raça Cor - Código
-#   [32] Região Adm DF - Código
-#   [33] Vl Rem Dezembro Nom
-#   [34] Vl Rem Dezembro (SM)
+#   [31] Raça Cor - Código                    *** SELECIONADA → raca_cor
 #   [35] Vl Rem Média Nom                    *** SELECIONADA → remuneracao
-#   [36] Vl Rem Média (SM)
-#   [37] CNAE 2.0 Subclasse - Código
+#   [37] CNAE 2.0 Subclasse - Codigo          *** SELECIONADA → cnae_subclasse
 #   [38] Sexo - Código                        *** SELECIONADA → sexo
-#   [39] Tamanho Estabelecimento - Código
-#   [40] Tempo Emprego
-#   [41] Tipo Admissão Trabalhador - Código
-#   [42] Tipo Estabelecimento - Código
-#   [43] Tipo Estabelecimento - Nome
-#   [44] Tipo Deficiência - Código
-#   [45] Tipo Vínculo - Código
-#   [46] IBGE Subsetor - Código
-#   [47-57] Vl Rem Janeiro-Novembro SC
-#   [58] Ano Chegada Brasil
-#   [59] Ind Trabalho Intermitente - Código
-#   [60] Ind Trabalho Parcial - Código
-#   [61] Ind Vínculo Abandonado - Código
 #
-#   NOTA: A coluna [25] "Município Trab" é o município onde o
-#   trabalhador exerce a atividade. A coluna [26] "Município" é onde
-#   o estabelecimento está registrado. Para análise de APLs (concentração
-#   de atividade econômica por estabelecimento) usamos [26].
+#   NOTA: CNAE 2.0 Subclasse (7 dígitos) é o nível mais granular publicado.
+#   Pode-se derivar Classe (5 dígitos) pelos primeiros 5 caracteres.
+#   RAIS também tem CNAE 2.0 Classe na coluna 9 — selecionamos a Subclasse
+#   por ser superset e máxima flexibilidade downstream.
 #
-#   NOTA: Formato anterior a 2023 usava sep = ";" e nomes de colunas
-#   diferentes (ex: "Mun Trab", "CBO Ocupação 2002", "Vínculo Ativo 31/12").
-#   Este script cobre apenas 2023+.
+#   NOTA: Em 2025 a coluna está rotulada como "Subclasse - Codigo" (sem
+#   acento agudo em "Código"). O grep pattern "CNAE 2.0 Subclasse" cobre
+#   ambas as grafias por ignorar o sufixo.
 #
-# COLUNAS SELECIONADAS (7 de 61):
+# COLUNAS SELECIONADAS (9 de ~61-62):
 #
-#   CodCBO        — Código CBO 2002 (6 dígitos, identifica ocupação)
-#   vinculos      — Vínculo ativo em 31/12 (1=ativo, 0=inativo)
-#   escolaridade  — Escolaridade após 2005 (código):
-#                     1 = Analfabeto
-#                     2 = Até 5ª incompleto
-#                     3 = 5ª completo fundamental
-#                     4 = 6ª a 9ª fundamental
-#                     5 = Fundamental completo
-#                     6 = Médio incompleto
-#                     7 = Médio completo
-#                     8 = Superior incompleto
-#                     9 = Superior completo
-#                    10 = Mestrado
-#                    11 = Doutorado
-#                    -1 = Não identificado
-#                   Para nível técnico: filtrar escolaridade %in% c(1:8, -1)
-#   idade         — Idade do trabalhador
-#   CO_MUN6       — Código do município do estabelecimento (6 dígitos IBGE)
-#   remuneracao   — Remuneração média nominal (R$)
-#   sexo          — Sexo (1=Masculino, 2=Feminino)
+#   CodCBO          — Código CBO 2002 (6 dígitos, identifica ocupação)
+#   vinculos        — Vínculo ativo em 31/12 (1=ativo, 0=inativo)
+#   escolaridade    — Escolaridade após 2005 (código 1-11, -1):
+#                       1=Analfabeto ... 7=Médio completo ... 9=Superior completo
+#                       10=Mestrado, 11=Doutorado, -1=Não identificado
+#   idade           — Idade do trabalhador
+#   CO_MUN6         — Código do município do estabelecimento (6 dígitos IBGE)
+#   raca_cor        — Raça/Cor (código IBGE):
+#                       1=Indígena, 2=Branca, 4=Preta, 6=Amarela,
+#                       8=Parda, 9=Não identificado, -1=Ignorado
+#                     IMPORTANTE: códigos 9 e -1 representam tipicamente
+#                     2-15% (caindo). Manter no microdado, filtrar downstream.
+#   remuneracao     — Remuneração média nominal (R$)
+#   cnae_subclasse  — CNAE 2.0 Subclasse (7 dígitos, atividade do estabelecimento):
+#                     ex: "8610101" = Atividades de atendimento hospitalar
+#                     Para análises setoriais agregadas, mapear via
+#                     crosswalk CNAE → setor (Saúde, Agronegócio, etc.)
+#                     Pode-se derivar Classe (5 dígitos) via substr(,1,5).
+#   sexo            — Sexo (1=Masculino, 2=Feminino)
 #
 # SAÍDA (local — arquivos grandes, não vão ao S3):
 #   working/rais/{ANO}/rais{ANO}.rda
@@ -176,54 +135,49 @@ library(dplyr)
 
 # NOTA: O diretório de trabalho deve ser a raiz do projeto
 #   setwd("D:/Country/Brazil/TechBrazil")  # ou equivalente
-# Todos os caminhos abaixo são relativos a esta raiz.
 
 # Diretório base dos arquivos RAIS extraídos
 RAIS_BASE <- "rawdata/rais/mintraemp_download"
 
-# Anos a processar (extensível para anos futuros)
-ANOS <- c(2023, 2024)
+# Anos a processar
+ANOS <- c(2023, 2024, 2025)
 
-# Nomes padronizados para o pipeline (saída)
+# Nomes padronizados para o pipeline (saída) — 9 colunas
 NOMES_PADRAO <- c(
   "CodCBO",
   "vinculos",
   "escolaridade",
   "idade",
   "CO_MUN6",
+  "raca_cor",
   "remuneracao",
+  "cnae_subclasse",
   "sexo"
 )
 
-# Padrões grep para encontrar as 7 colunas desejadas
+# Padrões grep para encontrar as 9 colunas desejadas
 # (robustos às diferenças de nomenclatura entre anos)
 #
-# Formato 2023 (sep=";"): nomes curtos, ex:
-#   "CBO Ocupação 2002", "Vínculo Ativo 31/12", "Escolaridade após 2005",
-#   "Idade", "Município", "Vl Remun Média Nom", "Sexo Trabalhador"
-#
-# Formato 2024+ (sep=","): nomes com sufixo " - Código", ex:
-#   "CBO 2002 Ocupação - Código", "Ind Vínculo Ativo 31/12 - Código",
-#   "Escolaridade Após 2005 - Código", "Idade",
-#   "Município - Código", "Vl Rem Média Nom", "Sexo - Código"
+# Formato 2023 (sep=";"): nomes curtos sem sufixo
+# Formato 2024+ (sep=","): nomes com sufixo " - Código" (ou " - Codigo" sem acento)
 #
 PADROES_COLUNAS <- list(
-  CodCBO       = "CBO.*Ocupa.*2002|CBO 2002.*Ocupa",
-  vinculos     = "V.nculo Ativo 31.12",
-  escolaridade = "Escolaridade",
-  idade        = "^Idade$",
-  CO_MUN6      = "^Munic.pio( - C.digo)?$",
-  remuneracao  = "Rem.*M.dia Nom",
-  sexo         = "^Sexo"
+  CodCBO         = "CBO.*Ocupa.*2002|CBO 2002.*Ocupa",
+  vinculos       = "V.nculo Ativo 31.12",
+  escolaridade   = "Escolaridade",
+  idade          = "^Idade$",
+  CO_MUN6        = "^Munic.pio( - C.digo)?$",
+  raca_cor       = "Ra.a.+Cor",
+  remuneracao    = "Rem.*M.dia Nom",
+  cnae_subclasse = "CNAE 2.0 Subclasse",
+  sexo           = "^Sexo"
 )
 
 # Função para detectar separador automaticamente
 detectar_separador <- function(arquivo) {
-  # Ler primeira linha como bytes brutos (evitar problemas de encoding)
   con <- file(arquivo, "rb")
   linha1 <- readLines(con, n = 1, warn = FALSE)
   close(con)
-  # Contar ocorrências de cada separador candidato (useBytes para Latin-1)
   n_virgulas <- nchar(gsub("[^,]", "", linha1, useBytes = TRUE), type = "bytes")
   n_pontovirgula <- nchar(gsub("[^;]", "", linha1, useBytes = TRUE), type = "bytes")
   if (n_pontovirgula > n_virgulas) return(";")
@@ -235,7 +189,6 @@ encontrar_coluna <- function(nomes, padrao, nome_saida) {
   idx <- grep(padrao, nomes, ignore.case = TRUE, perl = TRUE)
   if (length(idx) == 0) return(NA_integer_)
   if (length(idx) > 1) {
-    # Para "Município" — preferir a versão sem "Trab"
     nomes_match <- nomes[idx]
     sem_trab <- idx[!grepl("Trab", nomes_match, ignore.case = TRUE)]
     if (length(sem_trab) >= 1) idx <- sem_trab[1]
@@ -263,7 +216,6 @@ for (ano in ANOS) {
   message("=== PROCESSANDO RAIS ", ano, " ===")
   message(strrep("=", 60))
   
-  # Verificar se saída já existe
   saida_dir <- file.path("working/rais", as.character(ano))
   saida_arquivo <- file.path(saida_dir, paste0("rais", ano, ".rda"))
   
@@ -273,14 +225,13 @@ for (ano in ANOS) {
     next
   }
   
-  # Listar arquivos .txt e .COMT (2023 pode ter extensão .COMT)
   txt_dir <- file.path(RAIS_BASE, "txt_extracted", as.character(ano))
   lista_arquivos <- list.files(txt_dir, pattern = "\\.(txt|COMT)$",
                                full.names = TRUE, ignore.case = TRUE)
   
   if (length(lista_arquivos) == 0) {
     message(">> ERRO: Nenhum arquivo .txt ou .COMT encontrado em: ", txt_dir)
-    message(">> Verifique se os .7z foram extraídos corretamente")
+    message(">> Verifique se os .7z foram extraídos corretamente (ver preâmbulo)")
     next
   }
   
@@ -304,13 +255,11 @@ for (ano in ANOS) {
                            encoding = "Latin-1"))
   message(">> Colunas no arquivo de referência: ", length(nomes_ref))
   
-  # Encontrar as 7 colunas por padrão grep (na referência)
   message(">> Mapeando colunas:")
   indices_ref <- sapply(names(PADROES_COLUNAS), function(nome) {
     encontrar_coluna(nomes_ref, PADROES_COLUNAS[[nome]], nome)
   })
   
-  # Verificar que todas as colunas foram encontradas
   faltantes <- names(indices_ref)[is.na(indices_ref)]
   if (length(faltantes) > 0) {
     message(">> ERRO: Colunas não encontradas: ", paste(faltantes, collapse = ", "))
@@ -320,16 +269,14 @@ for (ano in ANOS) {
                   collapse = "\n"))
     next
   }
-  message(">> Todas as 7 colunas encontradas")
+  message(">> Todas as 9 colunas encontradas")
   
-  # Ler e combinar arquivos regionais
   lista_dt <- list()
   
   for (arquivo in lista_arquivos) {
     nome_base <- basename(arquivo)
     tamanho_mb <- file.size(arquivo) / 1e6
     
-    # Pular arquivo NI se muito pequeno (< 1 MB)
     if (tamanho_mb < 1) {
       message(">> Pulando ", nome_base, " (< 1 MB)")
       next
@@ -339,11 +286,9 @@ for (ano in ANOS) {
             format(tamanho_mb, big.mark = ".", decimal.mark = ",",
                    nsmall = 0), " MB)")
     
-    # Detectar separador POR ARQUIVO (podem variar dentro do mesmo ano)
     sep_arq <- detectar_separador(arquivo)
     if (sep_arq != sep_ref) {
       message("   AVISO: separador diferente da referência: '", sep_arq, "'")
-      # Remapear colunas para este arquivo
       nomes_arq <- names(fread(arquivo, nrows = 0, sep = sep_arq,
                                encoding = "Latin-1"))
       indices_arq <- sapply(names(PADROES_COLUNAS), function(nome) {
@@ -361,14 +306,12 @@ for (ano in ANOS) {
                 showProgress = TRUE, select = as.integer(indices_arq),
                 quote = "")
     
-    # Renomear para nomes padronizados
     setnames(dt, NOMES_PADRAO)
     
     message("   ", format(nrow(dt), big.mark = "."), " vínculos")
     lista_dt <- c(lista_dt, list(dt))
   }
   
-  # Combinar todas as regiões
   message("\n>> Combinando ", length(lista_dt), " regiões...")
   dt_all <- rbindlist(lista_dt, use.names = TRUE)
   rm(lista_dt)
@@ -380,6 +323,8 @@ for (ano in ANOS) {
   # Converter tipos
   dt_all[, CodCBO := as.character(CodCBO)]
   dt_all[, CO_MUN6 := as.integer(CO_MUN6)]
+  dt_all[, raca_cor := as.integer(raca_cor)]
+  dt_all[, cnae_subclasse := as.character(cnae_subclasse)]
   
   # Filtrar município inválido (999999 = não identificado)
   n_invalidos <- sum(dt_all$CO_MUN6 == 999999, na.rm = TRUE)
@@ -400,10 +345,31 @@ for (ano in ANOS) {
   n_ufs <- length(unique(rais_ano$SG_UF[!is.na(rais_ano$SG_UF)]))
   n_muns <- length(unique(rais_ano$CO_MUN6))
   
+  # Distribuição de raça/cor
+  raca_dist <- table(rais_ano$raca_cor, useNA = "ifany")
+  raca_labels <- c("1" = "Indígena", "2" = "Branca", "4" = "Preta",
+                   "6" = "Amarela", "8" = "Parda", "9" = "Não ident.",
+                   "-1" = "Ignorado")
+  
+  # Diagnóstico CNAE
+  n_cnae_unique <- n_distinct(rais_ano$cnae_subclasse)
+  n_cnae_na <- sum(is.na(rais_ano$cnae_subclasse) |
+                     rais_ano$cnae_subclasse == "" |
+                     rais_ano$cnae_subclasse == "{ñ class}")
+  
   message("\n>> Validação RAIS ", ano, ":")
   message(">> Total: ", format(n_total, big.mark = "."), " vínculos")
   message(">> Vínculos ativos (31/12): ", format(n_ativos, big.mark = "."))
   message(">> UFs: ", n_ufs, " | Municípios: ", format(n_muns, big.mark = "."))
+  message(">> CNAE subclasses distintas: ", n_cnae_unique,
+          " | sem CNAE válido: ", format(n_cnae_na, big.mark = "."))
+  message(">> Distribuição raça/cor:")
+  for (cod in names(raca_dist)) {
+    label <- if (cod %in% names(raca_labels)) raca_labels[[cod]] else "?"
+    pct <- round(raca_dist[[cod]] / n_total * 100, 1)
+    message("     [", cod, " ", label, "]: ",
+            format(raca_dist[[cod]], big.mark = "."), " (", pct, "%)")
+  }
   
   # Salvar
   dir.create(saida_dir, recursive = TRUE, showWarnings = FALSE)
@@ -412,7 +378,7 @@ for (ano in ANOS) {
   save(list = nome_obj, file = saida_arquivo)
   message(">> Salvo: ", saida_arquivo)
   
-  # Limpar memória antes do próximo ano
+  # Limpar memória
   rm(rais_ano)
   rm(list = nome_obj)
   gc()

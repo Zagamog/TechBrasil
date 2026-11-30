@@ -120,3 +120,72 @@ baixar_trimestre <- function(year) {
 walk(ANOS, baixar_trimestre)
 
 message("=== pnad_ocups_01a.R concluído ===")
+
+###############################################################################
+# BLOCO 2025 — PROCESSAMENTO LOCAL (.txt → .rds)
+#
+# A PNAD-C 2025 Q2 ainda não está disponível via PNADcIBGE::get_pnadc() (ou
+# preferimos rodar localmente). Os arquivos brutos foram baixados manualmente
+# do IBGE e estão em D:/Country/Brazil/TechBrazil/rawdata/pnad/PNADC_022025/.
+#
+# Este bloco lê o .txt com read_pnadc() (mesmo conjunto de variáveis usado para
+# 2016-2024 acima), aplica pnadc_labeller() para que os fatores rotulados
+# (Capital, UF, VD4002 etc.) fiquem no mesmo formato dos anos anteriores, e
+# salva como pnadc_q2_2025.rds em rawdata/pnad/ junto aos demais anos.
+#
+# Idempotente: pula se o .rds 2025 já existir.
+#
+# Caminhos absolutos (não usa working directory) — evita o problema clássico
+# de saveRDS gravando em lugar diferente do esperado.
+###############################################################################
+
+# ── Caminhos absolutos ──────────────────────────────────────────────────────
+PNAD_2025_DIR        <- "D:/Country/Brazil/TechBrazil/rawdata/pnad/PNADC_022025"
+PNAD_2025_MICRODATA  <- file.path(PNAD_2025_DIR, "PNADC_022025.txt")
+PNAD_2025_INPUT_TXT  <- file.path(PNAD_2025_DIR, "input_PNADC_trimestral.txt")
+PNAD_2025_DICT_XLS   <- file.path(PNAD_2025_DIR, "Variaveis_PNADC_Trimestral.xls")
+
+PNAD_2025_OUT_FILE   <- "D:/Country/Brazil/TechBrazil/rawdata/pnad/pnadc_q2_2025.rds"
+
+# ── Execução ────────────────────────────────────────────────────────────────
+if (file.exists(PNAD_2025_OUT_FILE)) {
+  message(">> Já existe: ", PNAD_2025_OUT_FILE)
+} else {
+  message(">> Processando PNAD-C Q2 2025 (.txt local)...")
+  
+  # Verifica que ambos os arquivos de origem estão presentes
+  if (!file.exists(PNAD_2025_MICRODATA)) {
+    stop("Microdata .txt não encontrado em: ", PNAD_2025_MICRODATA)
+  }
+  if (!file.exists(PNAD_2025_INPUT_TXT)) {
+    stop("Input layout .txt não encontrado em: ", PNAD_2025_INPUT_TXT)
+  }
+  if (!file.exists(PNAD_2025_DICT_XLS)) {
+    stop("Dicionário .xls não encontrado em: ", PNAD_2025_DICT_XLS)
+  }
+  
+  # Lê microdados (mesmo conjunto VARS_PNADC dos anos anteriores)
+  df_2025 <- read_pnadc(
+    microdata = PNAD_2025_MICRODATA,
+    input_txt = PNAD_2025_INPUT_TXT,
+    vars      = VARS_PNADC
+  )
+  
+  # Aplica labels via pnadc_labeller usando o dicionário oficial IBGE
+  # (Variaveis_PNADC_Trimestral.xls que veio no zip do IBGE FTP).
+  # Sem labels, fatores como VD4002, VD4009, V2010 ficam como inteiros.
+  df_2025 <- pnadc_labeller(
+    data_pnadc      = df_2025,
+    dictionary.file = PNAD_2025_DICT_XLS
+  )
+  
+  saveRDS(df_2025, PNAD_2025_OUT_FILE)
+  message("   Salvo: ", PNAD_2025_OUT_FILE,
+          " (", format(nrow(df_2025), big.mark = "."), " obs × ",
+          ncol(df_2025), " vars)")
+  
+  rm(df_2025)
+  gc(verbose = FALSE)
+}
+
+message("=== Bloco 2025 concluído ===")

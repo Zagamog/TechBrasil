@@ -83,7 +83,7 @@ demo_proportion_columns <- c("P_0_14_T", "P_15_17_T", "P_18_21_T", "P_15_59_T", 
 demo_local_colors <- c(
   "Brasil" = "#1f77b4", "Norte" = "#ff7f0e", "Nordeste" = "#2ca02c",
   "Sudeste" = "#d62728", "Sul" = "#9467bd", "Centro-Oeste" = "#8c564b",
-  "Amazonia_Legal" = "#8c564b", "Nordeste_r" = "#e377c2", "Centro-Oeste_r" = "#7f7f7f",
+  "Amazonia_Legal" = "#8c564b",
   "Acre" = "#1b9e77", "Amapá" = "#d95f02", "Amazonas" = "#7570b3",
   "Pará" = "#e7298a", "Rondônia" = "#66a61e", "Roraima" = "#e6ab02",
   "Tocantins" = "#a6761d", "Alagoas" = "#1f77b4", "Bahia" = "#ff7f0e",
@@ -1315,6 +1315,11 @@ ui <- dashboardPage(
                                   options = list(`actions-box` = TRUE),
                                   multiple = TRUE,
                                   selected = "Amazonas"
+                                ),
+                                actionButton(
+                                  "btn_a1_to_a2",
+                                  label = tagList(icon("arrow-right"), "Ver Matrículas EPT e população 15-19 para esta UF"),
+                                  style = "margin-top: 5px; font-size: 13px; padding: 4px 10px; background-color: #1f5673; color: white; border: none; border-radius: 4px;"
                                 )
                               ),
                               
@@ -3026,6 +3031,18 @@ server <- function(input, output, session) {
   # Aba A1: Transição Demográfica  
   observeEvent(input$link_demo, {
     updateTabsetPanel(session, "tab_selection", selected = "A1. Transição Demográfica")
+  })
+  
+  # Navegação A1 → A2: transfere seleção de UF e muda de aba
+  observeEvent(input$btn_a1_to_a2, {
+    current_selection <- input$demo_localInput
+    # Filtrar para locais disponíveis em A2
+    a2_choices <- sort(unique(ept_combined_data$LOCAL))
+    valid_selection <- intersect(current_selection, a2_choices)
+    if (length(valid_selection) > 0) {
+      updatePickerInput(session, "ept_localInput", selected = valid_selection)
+    }
+    updateTabsetPanel(session, "tab_selection", selected = "A2. EPT e População")
   })
   
   # Aba A2: EPT e População  

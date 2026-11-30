@@ -19,14 +19,21 @@
 #     oficiais (mesma fonte usada em qbq_03a.R) e juntamos com os
 #     dados RAIS. CBOs presentes no QBQ recebem adicionalmente os
 #     metadados de nome da ocupação (Ocupação) do qbq_ocup_cmento1.
-#
-#   O script processa ambos os anos em um loop, sem duplicação de código.
+#   O script processa um ou mais anos via o vetor ANOS na configuração,
+#   sem duplicação de código. Anos já processados (cujos .rda de saída
+#   existem e são válidos) são pulados automaticamente pelo bloco
+#   rda_valido() — apenas o S3 é verificado/sincronizado.
 #   A geografia (SG_UF, CO_UF, NM_UF) já vem de rais_01a.R.
+#
+# HISTÓRICO DE PROCESSAMENTO:
+#   2023, 2024: processados anteriormente (dados definitivos)
+#   2025: processado neste run (dados definitivos, released 2026)
 #
 # INSUMOS:
 #   LOCAL (de rais_01a.R — arquivos grandes, não no S3):
 #     working/rais/2023/rais2023.rda
 #     working/rais/2024/rais2024.rda
+#     working/rais/2025/rais2025.rda
 #
 #   S3 (de qbq_03a.R):
 #     working/qbq/qbq_ocup_cmento1.rda
@@ -38,12 +45,10 @@
 #     rawdata/cbo/CBO2002 - Familia.csv
 #     rawdata/cbo/CBO2002 - Ocupacao.csv
 #
-# SAÍDAS (S3 e local):
-#   working/rais/rais_cbo6_uf23.rda  — CBO 6 dígitos × UF, 2023
-#   working/rais/rais_cbo6_uf24.rda  — CBO 6 dígitos × UF, 2024
-#   working/rais/rais_cbo4_uf23.rda  — CBO 4 dígitos × UF, 2023
-#   working/rais/rais_cbo4_uf24.rda  — CBO 4 dígitos × UF, 2024
-#
+# SAÍDAS (S3 e local) — uma por ano em ANOS:
+#   working/rais/rais_cbo6_uf{YY}.rda  — CBO 6 dígitos × UF
+#   working/rais/rais_cbo4_uf{YY}.rda  — CBO 4 dígitos × UF
+#   Onde {YY} ∈ {23, 24, 25}#
 # VARIÁVEIS NAS SAÍDAS:
 #   rais_cbo6_uf{YY}:
 #     CodCBO, vinculos, CO_UF, SG_UF, NM_UF,
@@ -78,10 +83,14 @@ S3_BUCKET <- "techbrazildata"
 # Todos os caminhos abaixo são relativos a esta raiz.
 
 # Anos a processar
-ANOS <- c(2023, 2024)
+ANOS <- c(2023, 2024, 2025)
+
+
 
 # Sufixos curtos para nomes de arquivo (23, 24)
-SUFIXOS <- c("23", "24")
+SUFIXOS <- c("23", "24", "25")
+
+
 
 # Insumos S3
 S3_QBQ_CMENTO <- "working/qbq/qbq_ocup_cmento1.rda"
